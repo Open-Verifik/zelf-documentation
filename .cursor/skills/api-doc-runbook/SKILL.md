@@ -46,6 +46,7 @@ Use this skill for practical work in `zelf-documentation`.
 
 - English and Spanish are managed as separate docs trees, not a shared message-key system.
 - If you add or rename a page in one locale, decide whether the matching page and sidebar entry should also change in the other locale.
+- The language switch lives in two places: the desktop "Language" dropdown in `docusaurus.config.js` and the mobile navbar switch in `src/components/DocsLanguageSelect` (`LANGUAGES`). Adding a language means updating both.
 
 ## Maintenance
 

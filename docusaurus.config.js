@@ -134,7 +134,7 @@ const config = {
 					(function(){
 					  try{
 					    var loc = window.location;
-					    var parts = loc.pathname.replace(/^\/+|\/+$/g,'').split('/');
+					    var parts = loc.pathname.split('/').filter(Boolean);
 					    var itemList = [];
 					    var pathAcc = '';
 					    for(var i=0;i<parts.length;i++){
@@ -211,6 +211,11 @@ const config = {
 					{
 						to: "https://github.com/zelf/zelf-documentation",
 						label: "GitHub",
+						position: "right",
+					},
+					{
+						// Mobile-only language switch (#284); desktop keeps the dropdown above.
+						type: "custom-docsLanguageSelect",
 						position: "right",
 					},
 				],

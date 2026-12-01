@@ -1,0 +1,54 @@
+/* Desktop keeps the "Language" dropdown; this switch is only for the mobile navbar. */
+.languageSelect {
+  display: none;
+}
+
+@media (max-width: 996px) {
+  .languageSelect {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 36px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--doc-border);
+    border-radius: 999px;
+    background: var(--doc-panel);
+    color: var(--ifm-color-content);
+    font-size: 0.85rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1;
+  }
+
+  .languageSelect:has(.select:focus-visible) {
+    outline: 2px solid var(--ifm-color-primary);
+    outline-offset: 2px;
+  }
+
+  .globe,
+  .chevron {
+    flex: 0 0 auto;
+  }
+
+  .chevron {
+    opacity: 0.7;
+  }
+
+  /* The native select covers the pill (44px tall touch target) and opens the
+     system picker on Android and iOS. 16px avoids the iOS zoom on focus. */
+  .select {
+    position: absolute;
+    top: -5px;
+    left: -1px;
+    width: calc(100% + 2px);
+    height: 44px;
+    margin: 0;
+    border: 0;
+    opacity: 0;
+    font-size: 16px;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}

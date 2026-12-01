@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkzelf_documentation=self.webpackChunkzelf_documentation||[]).push([[2634],{192:(e,t,n)=>{n.r(t),n.d(t,{default:()=>l});var s=n(6540),u=n(6347),o=n(5381),c=n(4848);function l(){const[e,t]=(0,s.useState)(null);return(0,s.useEffect)(()=>{t("es"===(0,o.C)()?"/docs-es/intro":"/docs/intro")},[]),e?(0,c.jsx)(u.rd,{to:e}):null}}}]);
