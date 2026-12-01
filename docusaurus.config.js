@@ -134,7 +134,7 @@ const config = {
 					(function(){
 					  try{
 					    var loc = window.location;
-					    var parts = loc.pathname.replace(/^\/+|\/+$/g,'').split('/');
+					    var parts = loc.pathname.split('/').filter(Boolean);
 					    var itemList = [];
 					    var pathAcc = '';
 					    for(var i=0;i<parts.length;i++){

@@ -42,6 +42,12 @@ When there is ambiguity, check these files first:
 - If you add or move an API page, update `sidebars.js`.
 - If the Spanish docs should mirror the change, also update `docs-es/` and `sidebars-es.js`.
 
+## Mobile language navigation
+
+- `src/theme/Navbar/Content/index.js` keeps the English/Spanish selector visible outside the mobile document sidebar. The selected language follows the `/docs/` or `/docs-es/` route.
+- Verify language switching, next-page navigation and reload in Chromium and WebKit mobile profiles, and verify the existing desktop dropdown after `npm run build` with `npm run serve`.
+- Keep the native select at least 44 px tall with an explicit `height`; mobile WebKit can ignore `min-height` on native selects.
+
 ## Review checklist
 
 - Does the page structure match nearby API docs?
