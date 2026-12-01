@@ -646,6 +646,27 @@ a {
     background: var(--doc-panel-strong);
   }
 
+  /* backdrop-filter turns the navbar into the containing block of the fixed
+     hamburger menu, which was clipped to the 64px bar (#284). */
+  .navbar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* navbar--primary paints the toggle and the menu in white/light gray,
+     which is invisible on the light navbar. */
+  .navbar__toggle,
+  .navbar-sidebar {
+    color: var(--ifm-color-content);
+  }
+
+  /* Opaque menu: without the blur the page text showed through it. */
+  .navbar-sidebar {
+    --ifm-menu-color: var(--ifm-color-content-secondary);
+    --ifm-menu-color-active: var(--ifm-color-content);
+    background: var(--ifm-background-surface-color);
+  }
+
   .theme-doc-markdown > h1:first-child {
     font-size: clamp(2rem, 8vw, 3rem);
   }

@@ -213,6 +213,11 @@ const config = {
 						label: "GitHub",
 						position: "right",
 					},
+					{
+						// Mobile-only language switch (#284); desktop keeps the dropdown above.
+						type: "custom-docsLanguageSelect",
+						position: "right",
+					},
 				],
 				hideOnScroll: false,
 				style: "primary",
