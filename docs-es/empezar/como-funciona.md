@@ -10,8 +10,8 @@ image: /img/social-card.svg
 <iframe 
   width="100%" 
   height="400" 
-  src="https://www.youtube.com/embed/BdPJbX_Ku_U?start=4" 
-  title="Cómo funciona - Recuperación Biométrica Zelf" 
+  src="https://www.youtube.com/embed/hTlOEY3k0vs" 
+  title="Cómo funciona ZELF | Zelf ID, Proof of Humanity, $ZNS y planes" 
   frameBorder="0" 
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
   allowFullScreen>
