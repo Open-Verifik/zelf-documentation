@@ -130,6 +130,12 @@ const sidebars = {
 				},
 				{
 					type: "category",
+					label: "Inheritances",
+					collapsible: true,
+					items: ["api/inheritances/lit-network-migration-proposal"],
+				},
+				{
+					type: "category",
 					label: "Licenses API",
 					collapsible: true,
 					items: [
