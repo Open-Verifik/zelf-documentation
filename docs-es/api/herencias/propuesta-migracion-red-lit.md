@@ -149,6 +149,8 @@ La prueba de éxito del trabajo es un descifrado del registro **nuevo** con el r
 
 La opción B es el seguimiento si el criterio legal exige que la parte del abogado no esté en Zelf hasta que el propio rostro del abogado la descifre. La opción C queda fuera del camino recomendado.
 
+**Decisión (2026-12-05): opción A.** El heredero abre una herencia con rostro y contraseña. La API revisa primero `isClaimable` en la cadena y solo después corre liveness y la verificación de la contraseña. Ver la [pregunta 4](#preguntas-abiertas-antes-de-qa) para la regla que aplica hoy el código distribuido.
+
 El texto cifrado nuevo debe llevar un campo `scheme` (`lit-naga-v1` para los blobs actuales, `face-password-v1` para el reemplazo) para que quien lee sepa qué descifrado usar. Los `ipfsCidValidator` viejos se quedan intactos hasta que el CID nuevo esté verificado.
 
 ## Plan interino
@@ -225,15 +227,84 @@ El latido y cancelar siguen en la UI del testador, con el mismo texto de que el 
 
 ## Preguntas abiertas antes de QA
 
-QA empieza cuando estas preguntas tengan respuesta. La forma de la respuesta de la bandera, arriba, es el contrato que hay que congelar primero.
+QA empieza cuando se responda la pregunta 9. La forma de la respuesta de la bandera, arriba, es el contrato que hay que congelar primero. Estado al 2026-12-05: las preguntas 1 a 8 y la 10 están respondidas abajo con revisiones de solo lectura de producción, del registro y de las fuentes de las apps. La pregunta 7 está decidida.
 
-1. **¿Qué red trae el build de la tienda?** `dev` deja fijos Lit `nagaDev`, cadena `fuji`, chain id `43113` y `LEGACY_DEMO_MODE = true`. Hay que confirmar el binario de producción y `LEGACY_AVALANCHE_RPC_URL` / `LEGACY_VAULT_REGISTRY_ADDRESS` antes de inventariar el registro equivocado.
-2. **Paridad con iOS.** El error de init del WebView nombra un ajuste de build de iOS `LIT_AUTH_PRIVATE_KEY`. El árbol `development` de `zelf-ios-offline` no tiene `tools/webview-bundle/src/lit-manager.js`. Hay que confirmar que el bundle de herencias de iOS coincide con Android antes de escribir una sola compuerta.
-3. **Números del inventario.** Cuántos vaults hay, cuántos tienen `isClaimable == true`, cuántos testadores todavía pueden abrir su Zelf ID. Eso decide si el paso 4 de la recuperación es un trabajo real o un conjunto vacío.
-4. **Autenticación del testamento.** ¿El ZelfProof en `ipfsCid` exige la contraseña de la herencia además del rostro del heredero? El documento técnico describe solo el rostro. El cliente también reparte una contraseña. Los fixtures de QA necesitan la regla real.
-5. **Almacenes de partes en claro.** ¿Producción tiene `collected_shares.json` o un equivalente? Si sí, se trata como material secreto y entra en la recuperación. Si no, se anota así en las notas de QA.
-6. **Cierre de Naga.** ¿Algún endpoint todavía descifra un vault reclamable con la condición actual? El trabajo de recuperación corre solo si la respuesta es sí. No hay un plan B que ignore `isClaimable`.
-7. **Reparto del abogado.** ¿Alcanza una comprobación de `isClaimable` en el servidor (opción A), o el criterio legal exige la opción B antes de migrar herederos?
-8. **Solana Light Protocol.** Confirmar cero vaults de producción en ese demo para que QA no lo mezcle con Lit.
-9. **Textos y versión mínima.** Quién firma las cadenas en inglés y en español, y qué versiones de iOS y Android pasan a ser `minimumVersion` cuando exista el build con la compuerta.
-10. **Fixture de staging.** Un vault cuyo documento de IPFS sea solo texto cifrado, con `vaultId`, `state` e `isClaimable` conocidos, y sin texto en claro en el archivo del fixture. QA usa ese fixture para mostrar que crear y reclamar devuelven los códigos de arriba y que listar, el latido y cancelar siguen teniendo éxito.
+| # | Tema | Estado |
+|---|---|---|
+| 1 | Red del build de la tienda | Respondida |
+| 2 | Paridad con iOS | Respondida |
+| 3 | Números del inventario | Respondida (el trabajo de recuperación es pequeño) |
+| 4 | Autenticación del testamento | Respondida, regla decidida |
+| 5 | Almacenes de partes en claro | Respondida (vacío) |
+| 6 | Cierre de Naga | Respondida (no hay ruta de descifrado) |
+| 7 | Reparto del abogado | **Decidida: opción A** |
+| 8 | Solana Light Protocol | Respondida |
+| 9 | Textos y versión mínima | **Abierta** |
+| 10 | Fixture de staging | Especificación propuesta |
+
+1. **¿Qué red trae el build de la tienda?** Respondida. Avalanche Fuji (testnet), chain id `43113`, proxy del registro `0x9D262070DbEc668B74eE328397F7A217569C69E1`, en los tres lugares que importan:
+   - API de producción: `LEGACY_VAULT_REGISTRY_ADDRESS` es esa dirección y `LEGACY_AVALANCHE_RPC_URL` es el RPC público de Fuji (`https://api.avax-test.network/ext/bc/C/rpc`).
+   - Android, rama `v4` (última línea de releases): `INHERITANCE_BLOCKCHAIN = AVALANCHE`, el mismo RPC, chain id `43113` y la misma dirección del registro.
+   - iOS, rama `v4`: los mismos valores por defecto (`inheritanceAvalancheRPCURL`, `vaultRegistryAddress`); los ajustes de build del registro y del RPC no están definidos en el archivo del proyecto, así que aplican los valores por defecto.
+
+   `LEGACY_DEMO_MODE` es `true` en la API y en ambas apps (`Constants.kt` en Android, `Info.plist` en iOS). Es un dato para QA: la ruta de automatización demo existe en todos los builds. Esta propuesta no lo cambia. Ningún build apunta a un registro en mainnet, así que el inventario de abajo cubre todos los vaults que existen.
+
+2. **Paridad con iOS.** Respondida, con un hueco. Por diseño, iOS no tiene `lit-manager.js` en su repositorio: `Zelf/Resources/InheritanceServer/README.txt` dice que `bundle.js` se compila desde `tools/webview-bundle` del repositorio de Android y se copia (en iOS está en `.gitignore`). El `index.html` de iOS es idéntico byte a byte al de Android. El puente en Swift llama los mismos tres métodos del WebView (`init`, `encryptShares`, `decryptShare`) y pasa por `Info.plist` el mismo ajuste del firmante de sesión de Lit. Por eso una sola compuerta cubre ambas apps. Hueco: el `bundle.js` compilado de iOS no está en el repositorio, así que no se puede comparar su commit desde el código. Antes de publicar el build de iOS con la compuerta, hay que registrar qué commit de `tools/webview-bundle` generó su bundle.
+
+3. **Números del inventario.** Respondida a partir de los eventos `VaultCreated` del registro (80 eventos, 80 vaultIds únicos, todos con `exists == true`) y luego `getVault` e `isClaimable` de cada uno, solo lectura por el RPC público de Fuji. Contrastada con Mongo `VaultLegacy` (solo conteos).
+
+   | Medida | Cantidad |
+   |---|---|
+   | Vaults en el registro | 80 (creados del 2026-02-20 al 2026-11-23) |
+   | `isClaimable == true` | 73 |
+   | `isClaimable == false` | 7 |
+   | Estado numérico 0 / 1 / 3 / 4 / 5 / 6 | 16 / 20 / 5 / 32 / 2 / 5 |
+   | Ejecutados (estado 4, el valor "ejecutado" del cliente) | 32 (`executedCount > 0` en 27 vaults) |
+   | Vaults cuyo `ipfsCidValidator` es un CID de IPFS (manifiesto de Lit) | 36 |
+   | Vaults con manifiesto, reclamables y no ejecutados (estados 0, 1, 3) | 12 |
+   | Vaults con manifiesto ya ejecutados (estado 4) | 20 |
+   | Vaults con manifiesto en estados 5 y 6 (`isClaimable == false`) | 4 |
+   | Intervalo de heartbeat de 5 minutos o menos | 78 de 80 (los otros 2 son de 90 días) |
+   | Filas `VaultLegacy` en Mongo | 24 (5 marcadas demo); 20 coinciden con un vault del registro, 4 no; 60 vaults del registro no tienen fila en Mongo |
+
+   Qué significa para la recuperación:
+   - Todos los vaults están en una testnet. Casi todos usan intervalos de heartbeat de prueba y todas las ventanas de heartbeat ya vencieron. `isClaimable` es true en los estados 0, 1, 3 y 4, y false en 5 y 6. La compuerta de la API debe llamar a `isClaimable` ella misma y no deducir la respuesta del `state`.
+   - El trabajo del paso 4 es real pero pequeño: 12 vaults tienen manifiesto de Lit, son reclamables y nunca se ejecutaron. Los 20 vaults con manifiesto ya ejecutados pasaron por un reclamo, así que su secreto se liberó antes de que Naga se detuviera. Los otros 44 vaults guardan un nombre u otro valor que no es un CID en `ipfsCidValidator`, así que no hay manifiesto de Lit que recuperar.
+   - "Cuántos testadores todavía pueden abrir su Zelf ID" no se puede medir desde el servidor, porque depende de cada dispositivo y de cada rostro. Usar los 12 vaults como lista de soporte. Ninguno de los 12 tiene fila `VaultLegacy` en Mongo, así que el registro de correos no da una vía de contacto. Soporte llegaría a esos testadores dentro de la app o por las direcciones de propietario en la cadena.
+
+4. **Autenticación del testamento.** Respondida y decidida. Lo que exige el código actual, según los flujos de crear y reclamar de Android (el de iOS es equivalente):
+   - Con un solo beneficiario, la configuración crea un tag ZNS `legacy_benN_<id>` (el testamento) con el selfie del heredero, con la frase del testador dentro y una **contraseña aleatoria de 16 caracteres** que el heredero nunca ve. Un segundo tag, `legacy_benN_val_<id>`, se crea con el mismo selfie y **sin contraseña**, y solo sirve para verificar la identidad al reclamar.
+   - Abrir el testamento exige entonces el rostro del heredero **y** esa contraseña aleatoria. La contraseña solo existe como las partes Shamir 2 de 2 envueltas por Lit. El paso 3 del reclamo (solo rostro, sin contraseña) comprueba la identidad contra el tag validador. Luego la recuperación llama al descifrado de Zelf ID con el rostro más la contraseña recuperada de Lit.
+   - En la cadena, `ipfsCid` guarda el nombre del tag ZNS del testamento en la app actual (54 de 80 vaults), no un CID de IPFS. Los vaults antiguos o de prueba usan otros nombres cortos.
+   - Con varios beneficiarios no hay un tag de testamento por heredero. El tag validador de cada heredero comprueba su identidad y la frase del testador se reconstruye con las partes Shamir.
+   - El "solo el rostro" del documento técnico no coincide con el código que se distribuye.
+
+   **Decisión (opción A):** la regla de aquí en adelante es **rostro + contraseña**. La contraseña del heredero se elige o se genera al configurar y ya no la envuelve Lit.
+
+5. **Almacenes de partes en claro.** Respondida. El archivo `Repositories/VaultLegacy/data/collected_shares.json` existe en producción, se escribió el 2026-11-11 y pesa 3 bytes: un objeto vacío (cero vaults). No está versionado en git. El endpoint `collect-share` del relay guarda su almacén solo en memoria del proceso, y el proceso de la API se reinició después de esa fecha, así que esa memoria ya no existe. No se encontró en el servidor ningún otro archivo con nombre relacionado con partes. Por eso el inventario del paso 5 de la recuperación está vacío. Hay que quitar ambos almacenes cuando salga el nuevo esquema para que nunca vuelvan a recolectarse partes en claro.
+
+6. **Cierre de Naga.** Respondida: no. El anuncio de Lit fija el fin de la red Naga el 2026-03-25 y el cierre total el 2026-04-01. En una comprobación solo de red desde el entorno de build (sin descifrar datos reales), el RPC de la cadena de Lit (`yellowstone-rpc.litprotocol.com`) no respondió, y la misma configuración de `@lit-protocol/lit-client` y `nagaDev` que usa la app falló al conectar en su primera llamada. Ningún endpoint puede descifrar un vault reclamable. Por eso el trabajo del paso 4 no puede correr como "descifrar y volver a cifrar". Para los 12 vaults con manifiesto reclamables el secreto no vuelve de Lit, y la recuperación sigue el paso 3 o el paso 6.
+
+7. **Reparto del abogado.** **Decidida: opción A.** La API primero revisa `isClaimable(vaultId)` en la cadena (403 `INHERITANCE_NOT_CLAIMABLE`, sin correr liveness) y luego corre la verificación de rostro y contraseña. La opción B queda como seguimiento solo si el criterio legal la exige más adelante.
+
+8. **Solana Light Protocol.** Respondida: cero vaults de producción y no se pueden crear desde un build de tienda. Ambas apps seleccionan Avalanche (`INHERITANCE_BLOCKCHAIN = AVALANCHE` en Android, valor por defecto `avalanche` en iOS). Las rutas de código de Light Protocol y Solana no son alcanzables. La v4 de producción no tiene rutas de Light Protocol, ni ajustes de Light Protocol, ni rutas `inheritance/create` o `liveness/update`. El repositorio `zelf-legacy-backend` tuvo su último push el 2026-01-29 y ningún host suyo respondió. Los únicos registros de herencias en Mongo son las 24 filas `VaultLegacy` de arriba. Nota: la bandera `USE_LIGHT_PROTOCOL` sigue en `true` en `Constants.kt` de Android; conviene quitarla junto con la limpieza de Lit para evitar confusión.
+
+9. **Textos y versión mínima.** **Abierta.** Falta la aprobación de las cadenas en inglés y en español de [Qué muestra la app](#qué-muestra-la-app). `minimumVersion` sugerido: los próximos releases de Android e iOS que incluyan el flujo con compuerta, es decir, los builds con el retiro de la llave de Lit (Android #718, iOS #646). Hay que confirmar los números cuando se generen esos builds.
+
+10. **Fixture de staging.** Especificación propuesta. Crearlo solo en staging (una API de staging apuntada a Fuji, con la wallet de pruebas del relayer). No crear vaults en producción.
+    - **Cuatro vaults**, uno por caso. Los intervalos de heartbeat cortos abaratan los casos reclamables, porque el registro acepta intervalos de pocos segundos.
+
+      | Fixture | `state` objetivo | `isClaimable` | Propósito |
+      |---|---|---|---|
+      | F1 | activo, heartbeat vigente (intervalo largo) | false | Reclamar devuelve `INHERITANCE_NOT_CLAIMABLE` y no se llama a liveness |
+      | F2 | heartbeat vencido | true | Reclamar funciona con el rostro y la contraseña correctos |
+      | F3 | ejecutado (4) | true | Comportamiento de un vault ya ejecutado |
+      | F4 | cancelado | false | Comportamiento de un vault cancelado |
+
+    - **Contenido:** cada testamento es un tag ZNS creado en staging con una imagen de rostro de prueba del conjunto de imágenes de QA y una contraseña de QA conocida, guardada en el almacén de secretos de staging. El secreto de adentro es una cadena ficticia fija. El documento de IPFS de cada vault contiene solo texto cifrado y lleva `scheme: face-password-v1`.
+    - **Archivo del fixture** (versionado en QA, sin secretos): `vaultId`, `state` esperado, `isClaimable` esperado y el resultado HTTP esperado por llamada. No contiene contraseña, frase, parte, imagen de rostro, correo ni wallet distinta de los vaultIds.
+    - **Casos a automatizar:**
+      1. Bandera apagada: crear devuelve 403 `INHERITANCES_CREATE_DISABLED`; reclamar devuelve 403 `INHERITANCES_CLAIM_DISABLED`; listar, heartbeat y cancelar siguen funcionando.
+      2. Bandera encendida: F1 devuelve 403 `INHERITANCE_NOT_CLAIMABLE` y el servicio de rostro no registra ninguna llamada.
+      3. Bandera encendida: F2 con el rostro y la contraseña correctos funciona; el rostro correcto con contraseña equivocada falla; el rostro equivocado con la contraseña correcta falla.
+      4. La respuesta no escribe el secreto en Mongo, en logs ni en el almacén de recolección de partes.
