@@ -87,6 +87,12 @@ const sidebars = {
 				},
 				{
 					type: "category",
+					label: "Herencias",
+					collapsible: true,
+					items: ["api/herencias/propuesta-migracion-red-lit"],
+				},
+				{
+					type: "category",
 					label: "API de Licencias",
 					collapsible: true,
 					items: [
