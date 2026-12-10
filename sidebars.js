@@ -94,6 +94,7 @@ const sidebars = {
 						"api/zelf-keys/retrieve",
 						"api/zelf-keys/preview",
 						"api/zelf-keys/delete",
+						"api/zelf-keys/enterprise-vault-proposal",
 					],
 				},
 				{
