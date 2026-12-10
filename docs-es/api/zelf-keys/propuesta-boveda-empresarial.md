@@ -22,7 +22,7 @@ Que una empresa pueda usar Zelf Keys como gestor de contraseñas corporativo con
 
 La propuesta tiene siete partes, una por sección, y un plan de despliegue por fases al final:
 
-1. Conocimiento cero: cifrado y descifrado en el dispositivo.
+1. Conocimiento cero: cifrado y descifrado en el dispositivo, con recuperación por rostro.
 2. Cifrado de los metadatos (sitio web y usuario).
 3. Registro de auditoría de accesos a la bóveda.
 4. Bóvedas de equipo, roles, compartir dentro del equipo, baja de empleados y revocación.
@@ -34,7 +34,7 @@ La propuesta tiene siete partes, una por sección, y un plan de despliegue por f
 
 Hoy cada registro de Zelf Keys se guarda como un ZelfProof generado por el motor autoalojado de Zelf a partir del rostro del usuario (y de la contraseña maestra cuando el registro usa protección `face_password`). El ZelfProof se fija en IPFS como un código QR y algunos datos descriptivos del registro (sitio, usuario, alias, carpeta) se guardan junto al pin para poder listar y autocompletar.
 
-En ese modelo el cifrado de cada registro se completa del lado de la infraestructura de Zelf. Esta propuesta lo mueve al dispositivo, como una mejora de endurecimiento y privacidad, y deja al motor facial solo el papel de liberar un factor de desbloqueo.
+En ese modelo el cifrado de cada registro se completa del lado de la infraestructura de Zelf. Esta propuesta lo mueve al dispositivo, como una mejora de endurecimiento y privacidad, y deja al motor facial el papel de liberar la clave facial tras una verificación en vivo.
 
 ## 1. Conocimiento cero: cifrado en el dispositivo
 
@@ -43,58 +43,52 @@ En ese modelo el cifrado de cada registro se completa del lado de la infraestruc
 | Clave | Qué es | Dónde vive |
 | --- | --- | --- |
 | `VK` (clave de bóveda) | 32 bytes aleatorios por usuario, generados en el dispositivo con `crypto.getRandomValues` | Solo en memoria del dispositivo mientras la bóveda está desbloqueada. En el servidor solo existe envuelta. |
-| `KEK_pw` | Derivada de la contraseña maestra con Argon2id **en el dispositivo** | Nunca sale del dispositivo |
-| `F` (factor facial) | 32 bytes aleatorios generados en el dispositivo y guardados dentro de un ZelfProof | El motor autoalojado de Zelf lo libera solo tras una verificación facial en vivo exitosa |
-| `KEK` | `HKDF-SHA256(ikm = KEK_pw ‖ F, info = "zelf-keys/kek/v5")` | Solo en memoria |
-| `RK` (clave de recuperación) | 32 bytes aleatorios mostrados una sola vez al usuario como código de recuperación | Solo la conserva el usuario |
+| `F` (clave facial) | 32 bytes aleatorios generados en el dispositivo y sellados dentro de un ZelfProof | Solo el motor autoalojado de Zelf puede abrir ese ZelfProof, y solo tras una verificación facial en vivo exitosa (prueba de vida + coincidencia). El backend nunca la tiene. |
+| `KF` | `HKDF-SHA256(ikm = F, info = "zelf-keys/face-wrap/v5")` | Solo en memoria |
+| `KEK_pw` | Derivada de la contraseña maestra con Argon2id **en el dispositivo**, solo para registros con rostro + contraseña | Nunca sale del dispositivo |
 
 El llavero (`keyring`) que guarda el servidor contiene solo material envuelto:
 
-- `wrappedVK = AES-256-GCM(KEK, VK)`
-- `wrappedVK_recovery = AES-256-GCM(HKDF(RK), VK)`
-- `kdf = { alg: "argon2id", salt, m, t, p }`
-- `faceFactorProof`: el ZelfProof que contiene `F`
-- `version`, `createdAt`, `rotatedAt`
+- `wrappedVK = AES-256-GCM(KF, VK)`: la bóveda siempre queda envuelta por la clave facial.
+- `faceKeyProof`: el ZelfProof que sella `F`.
+- `pwCheck` (opcional): verificador de la contraseña maestra (`HMAC-SHA256(KEK_pw, "zelf-keys/pw-check/v5")`) cifrado con `VK`, para que el backend no pueda usarlo para adivinar contraseñas.
+- `kdf = { alg: "argon2id", salt, m, t, p }`, `version`, `createdAt`, `rotatedAt`.
 
 ### Cifrado de cada registro
 
 Cada contraseña, nota, tarjeta o secreto zOTP se cifra en el dispositivo:
 
 - Algoritmo: **AES-256-GCM** con IV aleatorio de 96 bits y etiqueta de 128 bits (WebCrypto).
-- Datos autenticados adicionales (AAD): `itemId ‖ ownerIndex ‖ type ‖ v`. Así un registro no se puede mover a otro dueño ni cambiar de tipo sin que falle el descifrado.
-- El servidor recibe solo `{ ciphertext, iv, v: 5, type, ownerIndex, siteTag, createdAt }`.
+- Datos autenticados adicionales (AAD): `itemId ‖ ownerIndex ‖ type ‖ protection ‖ v`. Así un registro no se puede mover a otro dueño ni cambiar de tipo o de protección sin que falle el descifrado.
+- El servidor recibe solo `{ ciphertext, iv, v: 5, type, protection, ownerIndex, siteTag, createdAt }`.
 
-Como el contenido ya viene cifrado, ya no se necesita un ZelfProof por registro. El motor facial interviene una sola vez por desbloqueo, no por cada registro.
+Como el contenido ya viene cifrado, ya no se necesita un ZelfProof por registro. El motor facial interviene una vez por desbloqueo, no por cada registro.
 
 ### Desbloqueo
 
-1. El usuario captura su rostro y escribe su contraseña maestra.
-2. La extensión deriva `KEK_pw` localmente con Argon2id. La contraseña maestra no se envía para este fin.
-3. La extensión envía la captura facial y una clave pública efímera de cliente. El motor verifica el rostro en vivo contra `faceFactorProof` y devuelve `F` cifrado hacia esa clave efímera.
-4. La extensión calcula `KEK`, desenvuelve `VK` y descifra los registros en el dispositivo.
+1. El usuario captura su rostro.
+2. La extensión envía la captura y una clave pública efímera de cliente. El motor verifica prueba de vida y coincidencia contra `faceKeyProof` y devuelve `F` cifrado hacia esa clave efímera. El backend solo retransmite.
+3. La extensión calcula `KF`, desenvuelve `VK` y descifra los registros en el dispositivo.
+4. Para registros con protección rostro + contraseña (o cuando la política de la licencia lo exige), la extensión además pide la contraseña maestra, deriva `KEK_pw` con Argon2id y la compara con `pwCheck` antes de mostrar el registro.
 5. `VK` queda en memoria hasta el bloqueo automático (sección 5) y luego se borra.
 
-### Por qué el servidor solo no puede descifrar
+### Rostro y contraseña
 
-- Para obtener `KEK` hacen falta `F` **y** `KEK_pw`. `KEK_pw` sale de la contraseña maestra, que solo conoce el usuario.
-- El backend v4 guarda `wrappedVK` y textos cifrados, pero nunca `VK`, `KEK_pw` ni la contraseña maestra.
-- `F` viaja cifrado hacia una clave efímera del cliente. El backend solo lo retransmite.
+- El rostro con prueba de vida es el factor que protege y recupera la bóveda. Es la base de la tecnología de Zelf.
+- La contraseña maestra es un segundo factor para el uso diario: se exige para registros marcados como rostro + contraseña y para registros de empresa cuando la política lo indica. No hace falta para recuperar la bóveda.
+- Si el usuario olvida la contraseña maestra, la restablece tras una verificación facial en vivo. Se registra el evento `MASTER_PASSWORD_RESET`.
 
-Límite honesto: quien opere el motor facial ve `F` durante el desbloqueo, y quien obtenga una copia de la base de datos podría intentar adivinar contraseñas maestras débiles fuera de línea contra `wrappedVK`. Por eso Argon2id usa parámetros altos y la extensión exige una contraseña maestra robusta. Es el mismo límite que tienen los gestores de contraseñas con contraseña maestra.
+### Por qué el backend no puede descifrar
 
-### Registros solo con rostro
+- Para desenvolver `VK` hace falta `F`. `F` está sellado en un ZelfProof que solo el motor puede abrir con un rostro vivo que coincida.
+- El backend v4 guarda `wrappedVK`, `faceKeyProof` y textos cifrados, pero nunca `F`, `VK` ni la contraseña maestra.
+- `F` viaja cifrado hacia una clave efímera del cliente.
 
-Un registro protegido solo con rostro no tiene un secreto que el usuario conozca. Si la clave sale solo de `F`, quien opere el motor podría reconstruirla. Por eso proponemos:
-
-- **Opción A (recomendada para empresas):** no permitir solo rostro en registros de empresa. La política de la sección 5 lo hace obligatorio.
-- **Opción B:** rostro + passkey. La extensión usa la extensión PRF de WebAuthn de una passkey del dispositivo en lugar de la contraseña. Es conocimiento cero, pero la clave queda atada al autenticador y la recuperación depende del código de recuperación.
-- **Opción C:** mantener solo rostro como "protección asistida por servidor" y mostrarlo así en la interfaz. No cuenta como conocimiento cero.
+Confianza que queda: la seguridad descansa en el motor facial y en su prueba de vida. El motor ve la imagen del rostro para compararla y maneja `F` durante el desbloqueo. Por eso la fase en que el rostro viaja cifrado directamente hacia el motor (ver abajo) es importante: así el backend tampoco ve la imagen.
 
 ### Recuperación en un dispositivo nuevo
 
-- Con rostro + contraseña maestra: el llavero se descarga, el motor libera `F` tras la verificación facial y el dispositivo desenvuelve `VK`. No hace falta el dispositivo anterior.
-- Si el usuario olvida la contraseña maestra: puede usar el código de recuperación (`RK`) junto con su rostro y definir una contraseña nueva. Eso genera un `wrappedVK` nuevo.
-- Si el usuario pierde la contraseña maestra **y** el código de recuperación, los registros personales no se pueden recuperar. Es una consecuencia directa del conocimiento cero. Los registros de empresa se recuperan por la bóveda de equipo (sección 4).
+Con el rostro basta. El dispositivo nuevo descarga el llavero, el usuario hace una verificación facial en vivo, el motor libera `F` y el dispositivo desenvuelve `VK`. No hace falta el dispositivo anterior, ni la contraseña maestra, ni un código de recuperación.
 
 ### Transporte del rostro: retransmitir sin abrir
 
@@ -145,7 +139,7 @@ Hoy el sitio, usuario, alias, carpeta y título acompañan al pin para poder lis
 | `VAULT_EXPORTED`, `VAULT_IMPORTED` | Extensión |
 | `SHARE_LINK_CREATED`, `SHARE_LINK_VIEWED`, `SHARE_LINK_REVOKED` | Backend |
 | `TEAM_MEMBER_ADDED`, `TEAM_MEMBER_REMOVED`, `TEAM_ROLE_CHANGED`, `TEAM_KEY_ROTATED` | Backend |
-| `POLICY_CHANGED`, `KEYRING_ROTATED`, `RECOVERY_USED` | Backend |
+| `POLICY_CHANGED`, `KEYRING_ROTATED`, `VAULT_RECOVERED`, `MASTER_PASSWORD_RESET` | Backend |
 
 Con descifrado en el dispositivo, el servidor no puede saber por sí solo qué registro se mostró en pantalla. Por eso `ITEM_REVEALED`, `ITEM_COPIED` e `ITEM_AUTOFILLED` los reporta la extensión, firmados con la clave del dispositivo. El informe lo indica como "reportado por el cliente".
 
@@ -177,13 +171,13 @@ Refs ZelfOfficial/zelf-extension#155
 - Cada usuario tiene un par de claves X25519 generado en el dispositivo. La clave privada se guarda envuelta con `VK`. La clave pública se publica firmada por su Zelf ID.
 - Cada bóveda de equipo tiene una clave `TK` (AES-256). Los registros del equipo se cifran con `TK`.
 - `TK` se envuelve para cada miembro con HPKE (RFC 9180, X25519 + HKDF-SHA256 + AES-256-GCM).
-- Una clave de recuperación de la organización (en manos de los dueños) también envuelve cada `TK`, para que la empresa no pierda acceso si un empleado se va.
+- Cada `TK` queda envuelta para todos los miembros activos, así la empresa no pierde acceso cuando un empleado se va. Un miembro que cambia de dispositivo recupera su `VK` con el rostro y con ella su par de claves y sus copias de `TK`.
 
 ### Roles
 
 | Rol | Puede |
 | --- | --- |
-| `owner` | Todo, incluida la política de la licencia, la clave de recuperación de la organización y borrar el equipo |
+| `owner` | Todo, incluida la política de la licencia y borrar el equipo |
 | `admin` | Agregar y quitar miembros, cambiar roles (excepto `owner`), rotar `TK`, ver y exportar auditoría |
 | `member` | Leer y escribir registros del equipo |
 | `viewer` | Solo leer y autocompletar (propuesto, opcional) |
@@ -211,8 +205,8 @@ Campos propuestos en la licencia o el dominio (`zelfKeysPolicy`), editables por 
 
 | Campo | Valor por defecto propuesto | Efecto |
 | --- | --- | --- |
-| `requireFacePassword` | `true` para dominios de empresa | Los registros de empresa exigen rostro + contraseña maestra (o rostro + passkey si se aprueba la opción B) |
-| `allowFaceOnly` | `false` | Rechaza registros solo con rostro con `POLICY_FACE_ONLY_NOT_ALLOWED` |
+| `requireFacePassword` | `true` para dominios de empresa | Los registros de empresa exigen rostro + contraseña maestra en el uso diario |
+| `allowFaceOnly` | `false` para registros de empresa | Rechaza registros de empresa marcados solo con rostro con `POLICY_FACE_ONLY_NOT_ALLOWED` |
 | `autoLockMinutes` | `15` (rango 1 a 60) | La extensión borra `VK` y `TK` de memoria tras ese tiempo de inactividad, y también al cerrar el navegador |
 | `lockOnSystemIdle` | `true` | Bloquea cuando el sistema queda inactivo o se bloquea la pantalla |
 | `allowPersonalExport` | `false` | Bloquea la exportación de registros de empresa con `POLICY_EXPORT_NOT_ALLOWED` |
@@ -230,15 +224,16 @@ La ventana de 10 minutos de la verificación biométrica para firmar transaccion
 | Uso | Algoritmo y parámetros |
 | --- | --- |
 | Cifrado de registros, cabeceras y llavero | AES-256-GCM, IV de 96 bits aleatorio, etiqueta de 128 bits (WebCrypto) |
-| Derivación desde la contraseña maestra | Argon2id, `m = 64 MiB`, `t = 3`, `p = 1`, sal aleatoria de 16 bytes, salida de 32 bytes. Los parámetros se guardan en el llavero para poder subirlos con el tiempo |
+| Verificación de la contraseña maestra (segundo factor) | Argon2id, `m = 64 MiB`, `t = 3`, `p = 1`, sal aleatoria de 16 bytes, salida de 32 bytes. Los parámetros se guardan en el llavero para poder subirlos con el tiempo |
 | Alternativa para dispositivos limitados | PBKDF2-HMAC-SHA256 con 600.000 iteraciones (solo si Argon2id no está disponible; se marca en el llavero) |
 | Combinación de factores y subclaves | HKDF-SHA256 con etiquetas `info` por uso |
 | Índices | HMAC-SHA256 |
 | Claves de equipo | HPKE (RFC 9180): X25519, HKDF-SHA256, AES-256-GCM |
+| Clave facial | `F` de 32 bytes sellada en un ZelfProof; `KF = HKDF-SHA256(F)` envuelve `VK` |
 | Transporte del rostro y de `F` | OpenPGP (curve25519) hacia claves efímeras |
 | Generación aleatoria | `crypto.getRandomValues` (CSPRNG del sistema) |
 
-El factor facial lo verifica el **motor autoalojado de Zelf**. Su funcionamiento interno es propietario y esta página no lo describe. Para esta propuesta solo importa su contrato: guarda `F` dentro de un ZelfProof y lo libera tras una verificación facial en vivo exitosa.
+El factor facial lo verifica el **motor autoalojado de Zelf**. Su funcionamiento interno es propietario y esta página no lo describe. Para esta propuesta solo importa su contrato: sella `F` dentro de un ZelfProof y lo libera solo tras una verificación facial en vivo exitosa (prueba de vida + coincidencia).
 
 ### Respaldo
 
@@ -292,24 +287,21 @@ La fase 6 se puede adelantar en paralelo, pero conviene después de la fase 1 pa
 - **Actualización maliciosa del servidor:** no permite descifrar lo guardado, pero podría intentar servir claves públicas falsas. Mitigación: claves de equipo firmadas por Zelf ID y clave del motor fijada en la extensión.
 - **Página de destino de los enlaces compartidos:** la sirve la web de Zelf y debe tratarse con el mismo cuidado que la extensión.
 - **Dispositivo comprometido:** malware, portapapeles y autocompletado en páginas falsas quedan fuera del alcance de cualquier gestor de contraseñas.
-- **Motor facial:** ve la imagen del rostro y `F` durante el desbloqueo. Para registros de empresa la contraseña maestra (o la passkey) sigue siendo necesaria.
-- **Adivinación fuera de línea:** contraseñas maestras débiles contra una copia filtrada del llavero. Mitigación: Argon2id y `minMasterPasswordScore`.
+- **Motor facial y prueba de vida:** la recuperación descansa en ellos. El motor ve la imagen del rostro y maneja `F` durante el desbloqueo. Mitigación: la fase 7 (rostro cifrado hacia el motor), controles de intentos y de repetición, y la contraseña maestra como segundo factor diario en registros de empresa.
 - **Metadatos residuales:** tipo, tamaño, fechas y cantidad de registros.
 
 ## Códigos de error nuevos
 
-`ZK_PLAINTEXT_REJECTED`, `ZK_LEGACY_WRITE_DISABLED`, `KEYRING_NOT_FOUND`, `KEYRING_ALREADY_EXISTS`, `KEYRING_VERSION_CONFLICT`, `UNLOCK_FACE_REQUIRED`, `POLICY_FACE_PASSWORD_REQUIRED`, `POLICY_FACE_ONLY_NOT_ALLOWED`, `POLICY_EXPORT_NOT_ALLOWED`, `TEAM_NOT_FOUND`, `TEAM_MEMBER_NOT_FOUND`, `TEAM_ROLE_FORBIDDEN`, `TEAM_KEY_ROTATION_REQUIRED`, `AUDIT_CHAIN_BROKEN`, `IMPORT_FORMAT_UNSUPPORTED`, `IMPORT_FILE_TOO_LARGE`.
+`ZK_PLAINTEXT_REJECTED`, `ZK_LEGACY_WRITE_DISABLED`, `KEYRING_NOT_FOUND`, `KEYRING_ALREADY_EXISTS`, `KEYRING_VERSION_CONFLICT`, `UNLOCK_FACE_REQUIRED`, `MASTER_PASSWORD_REQUIRED`, `MASTER_PASSWORD_MISMATCH`, `POLICY_FACE_PASSWORD_REQUIRED`, `POLICY_FACE_ONLY_NOT_ALLOWED`, `POLICY_EXPORT_NOT_ALLOWED`, `TEAM_NOT_FOUND`, `TEAM_MEMBER_NOT_FOUND`, `TEAM_ROLE_FORBIDDEN`, `TEAM_KEY_ROTATION_REQUIRED`, `AUDIT_CHAIN_BROKEN`, `IMPORT_FORMAT_UNSUPPORTED`, `IMPORT_FILE_TOO_LARGE`.
 
 ## Decisiones pendientes
 
-1. Registros solo con rostro: opción A (prohibir en empresa), B (rostro + passkey) o C (asistido por servidor, sin conocimiento cero).
+1. Si la contraseña maestra es solo un segundo factor de acceso (propuesto, coherente con la recuperación por rostro) o también una capa de cifrado adicional en registros rostro + contraseña (esos registros dejarían de recuperarse solo con el rostro).
 2. Parámetros de Argon2id y si se permite PBKDF2 como alternativa.
-3. Código de recuperación personal: obligatorio u opcional, y cómo se presenta.
-4. Clave de recuperación de la organización: quién la custodia y cómo (dueños, división en partes).
-5. Alcance del cifrado de metadatos y si `ownerIndex` se calcula con una clave del servidor.
-6. Migración: solo al revelar, en lote opcional o forzada con fecha límite, y cuándo se cierran las escrituras antiguas.
-7. Retención de auditoría (13 meses por defecto) y si se ancla en una red pública además de IPFS.
-8. Valores por defecto de la política (`autoLockMinutes`, exportación, enlaces externos).
-9. Si se agrega el rol `viewer`.
-10. Si se pide al equipo del motor la entrada de rostro cifrado (fase 7) y con qué prioridad.
-11. Cómo se cobra Zelf Keys para equipos frente a los límites actuales del plan gratuito.
+3. Alcance del cifrado de metadatos y si `ownerIndex` se calcula con una clave del servidor.
+4. Migración: solo al revelar, en lote opcional o forzada con fecha límite, y cuándo se cierran las escrituras antiguas.
+5. Retención de auditoría (13 meses por defecto) y si se ancla en una red pública además de IPFS.
+6. Valores por defecto de la política (`requireFacePassword`, `autoLockMinutes`, exportación, enlaces externos).
+7. Si se agrega el rol `viewer`.
+8. Prioridad de la entrada de rostro cifrado en el motor (fase 7).
+9. Cómo se cobra Zelf Keys para equipos frente a los límites actuales del plan gratuito.

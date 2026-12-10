@@ -22,7 +22,7 @@ Let a company use Zelf Keys as its corporate password manager, with controls tha
 
 Seven parts, one per section, plus a phased rollout plan:
 
-1. Zero knowledge: encryption and decryption on the device.
+1. Zero knowledge: encryption and decryption on the device, with face recovery.
 2. Metadata encryption (website and username).
 3. Vault access audit log.
 4. Team vaults, roles, in-team sharing, off-boarding and revocation.
@@ -34,7 +34,7 @@ Seven parts, one per section, plus a phased rollout plan:
 
 Today each Zelf Keys record is stored as a ZelfProof produced by Zelf's self-hosted engine from the user's face (plus the master password when the record uses `face_password` protection). The ZelfProof is pinned to IPFS as a QR code, and some descriptive fields (site, username, alias, folder) travel with the pin for listing and autofill.
 
-In that model, encryption of each record is completed on the Zelf infrastructure side. This proposal moves it to the device as a hardening and privacy improvement, and leaves the face engine with one job: releasing an unlock factor.
+In that model, encryption of each record is completed on the Zelf infrastructure side. This proposal moves it to the device as a hardening and privacy improvement, and leaves the face engine with the job of releasing the face key after a live check.
 
 ## 1. Zero knowledge: on-device encryption
 
@@ -43,50 +43,50 @@ In that model, encryption of each record is completed on the Zelf infrastructure
 | Key | What it is | Where it lives |
 | --- | --- | --- |
 | `VK` (vault key) | 32 random bytes per user, generated on the device with `crypto.getRandomValues` | Device memory only, while unlocked. The server only holds it wrapped. |
-| `KEK_pw` | Derived from the master password with Argon2id **on the device** | Never leaves the device |
-| `F` (face factor) | 32 random bytes generated on the device and stored inside a ZelfProof | Released by Zelf's self-hosted engine only after a successful live face match |
-| `KEK` | `HKDF-SHA256(ikm = KEK_pw ‖ F, info = "zelf-keys/kek/v5")` | Memory only |
-| `RK` (recovery key) | 32 random bytes shown once to the user as a recovery code | Kept only by the user |
+| `F` (face key) | 32 random bytes generated on the device and sealed inside a ZelfProof | Only Zelf's self-hosted engine can open that ZelfProof, and only after a successful live face check (liveness + match). The backend never holds it. |
+| `KF` | `HKDF-SHA256(ikm = F, info = "zelf-keys/face-wrap/v5")` | Memory only |
+| `KEK_pw` | Derived from the master password with Argon2id **on the device**, only for face + password records | Never leaves the device |
 
-The server-side `keyring` holds only wrapped material: `wrappedVK = AES-256-GCM(KEK, VK)`, `wrappedVK_recovery = AES-256-GCM(HKDF(RK), VK)`, `kdf = { alg: "argon2id", salt, m, t, p }`, `faceFactorProof` (the ZelfProof holding `F`), `version`, `createdAt`, `rotatedAt`.
+The server-side `keyring` holds only wrapped material:
+
+- `wrappedVK = AES-256-GCM(KF, VK)`: the vault is always wrapped by the face key.
+- `faceKeyProof`: the ZelfProof that seals `F`.
+- `pwCheck` (optional): a master password verifier (`HMAC-SHA256(KEK_pw, "zelf-keys/pw-check/v5")`) encrypted with `VK`, so the backend cannot use it to guess passwords.
+- `kdf = { alg: "argon2id", salt, m, t, p }`, `version`, `createdAt`, `rotatedAt`.
 
 ### Per-record encryption
 
 - **AES-256-GCM**, random 96-bit IV, 128-bit tag (WebCrypto).
-- AAD: `itemId ‖ ownerIndex ‖ type ‖ v`, so a record cannot be moved to another owner or retyped without failing decryption.
-- The server receives only `{ ciphertext, iv, v: 5, type, ownerIndex, siteTag, createdAt }`.
+- AAD: `itemId ‖ ownerIndex ‖ type ‖ protection ‖ v`, so a record cannot be moved to another owner or have its type or protection changed without failing decryption.
+- The server receives only `{ ciphertext, iv, v: 5, type, protection, ownerIndex, siteTag, createdAt }`.
 
 Because content arrives encrypted, a ZelfProof per record is no longer needed. The face engine is involved once per unlock, not per record.
 
 ### Unlock
 
-1. The user captures their face and types the master password.
-2. The extension derives `KEK_pw` locally with Argon2id. The master password is not sent for this purpose.
-3. The extension sends the face capture and an ephemeral client public key. The engine verifies the live face against `faceFactorProof` and returns `F` encrypted to that ephemeral key.
-4. The extension computes `KEK`, unwraps `VK` and decrypts records on the device.
+1. The user captures their face.
+2. The extension sends the capture and an ephemeral client public key. The engine checks liveness and match against `faceKeyProof` and returns `F` encrypted to that ephemeral key. The backend only relays it.
+3. The extension computes `KF`, unwraps `VK` and decrypts records on the device.
+4. For face + password records (or when license policy requires it), the extension also asks for the master password, derives `KEK_pw` with Argon2id and checks it against `pwCheck` before showing the record.
 5. `VK` stays in memory until auto-lock (section 5) and is then wiped.
 
-### Why the server alone cannot decrypt
+### Face and password
 
-- `KEK` needs both `F` **and** `KEK_pw`. `KEK_pw` comes from the master password, which only the user knows.
-- The v4 backend stores `wrappedVK` and ciphertext, never `VK`, `KEK_pw` or the master password.
-- `F` travels encrypted to an ephemeral client key. The backend only relays it.
+- The live face check is the factor that protects and recovers the vault. It is the core of Zelf's technology.
+- The master password is a second factor for daily use: required for records marked face + password and for company records when policy says so. It is not needed to recover the vault.
+- A user who forgets the master password resets it after a live face check. `MASTER_PASSWORD_RESET` is logged.
 
-Honest limit: whoever operates the face engine sees `F` during unlock, and anyone holding a database copy could try to guess weak master passwords offline against `wrappedVK`. Hence high Argon2id parameters and a required strong master password. This is the same limit every master-password manager has.
+### Why the backend cannot decrypt
 
-### Face-only records
+- Unwrapping `VK` needs `F`. `F` is sealed in a ZelfProof that only the engine can open with a matching live face.
+- The v4 backend stores `wrappedVK`, `faceKeyProof` and ciphertext, never `F`, `VK` or the master password.
+- `F` travels encrypted to an ephemeral client key.
 
-A face-only record has no secret the user knows. If the key comes only from `F`, the engine operator could rebuild it. Options:
-
-- **Option A (recommended for companies):** no face-only on company records. Enforced by the section 5 policy.
-- **Option B:** face + passkey, using the WebAuthn PRF extension of a device passkey instead of the password. Zero knowledge, but tied to the authenticator; recovery relies on the recovery code.
-- **Option C:** keep face-only as "server-assisted protection" and label it that way in the UI. It does not count as zero knowledge.
+Remaining trust: security rests on the face engine and its liveness detection. The engine sees the face image to compare it and handles `F` during unlock. That is why the phase where the face travels encrypted straight to the engine (below) matters: the backend then does not see the image either.
 
 ### Recovery on a new device
 
-- Face + master password: download the keyring, the engine releases `F` after the face match, the device unwraps `VK`. The old device is not needed.
-- Forgotten master password: recovery code (`RK`) + face, then set a new password (new `wrappedVK`).
-- Lost master password **and** recovery code: personal records cannot be recovered. That is a direct consequence of zero knowledge. Company records are recovered through the team vault (section 4).
+The face is enough. The new device downloads the keyring, the user does a live face check, the engine releases `F` and the device unwraps `VK`. No old device, master password or recovery code is needed.
 
 ### Face transport: relay without opening
 
@@ -132,7 +132,7 @@ The current mobile apps do not call the Zelf Keys endpoints, so they do not brea
 | `VAULT_EXPORTED`, `VAULT_IMPORTED` | Extension |
 | `SHARE_LINK_CREATED`, `SHARE_LINK_VIEWED`, `SHARE_LINK_REVOKED` | Backend |
 | `TEAM_MEMBER_ADDED`, `TEAM_MEMBER_REMOVED`, `TEAM_ROLE_CHANGED`, `TEAM_KEY_ROTATED` | Backend |
-| `POLICY_CHANGED`, `KEYRING_ROTATED`, `RECOVERY_USED`, `AUDIT_EXPORTED` | Backend |
+| `POLICY_CHANGED`, `KEYRING_ROTATED`, `VAULT_RECOVERED`, `MASTER_PASSWORD_RESET`, `AUDIT_EXPORTED` | Backend |
 
 With on-device decryption the server cannot tell on its own which record was shown on screen, so reveal, copy and autofill events are reported by the extension, signed with the device key, and labelled "client-reported" in reports.
 
@@ -150,11 +150,11 @@ Refs ZelfOfficial/zelf-extension#155
 
 - Each user has an X25519 key pair generated on the device; the private key is wrapped with `VK`, the public key is published signed by their Zelf ID.
 - Each team vault has a key `TK` (AES-256). Team records are encrypted with `TK`, which is wrapped per member with HPKE (RFC 9180: X25519, HKDF-SHA256, AES-256-GCM).
-- An organization recovery key held by the owners also wraps each `TK`, so the company keeps access when someone leaves.
+- Each `TK` is wrapped for every active member, so the company keeps access when someone leaves. A member on a new device recovers their `VK` with their face, and with it their key pair and `TK` copies.
 
 | Role | Can |
 | --- | --- |
-| `owner` | Everything, including license policy, the organization recovery key and deleting the team |
+| `owner` | Everything, including license policy and deleting the team |
 | `admin` | Add and remove members, change roles (except `owner`), rotate `TK`, view and export audit |
 | `member` | Read and write team records |
 | `viewer` | Read and autofill only (optional, proposed) |
@@ -178,8 +178,8 @@ Proposed `zelfKeysPolicy` fields on the license or domain, editable by `owner` a
 
 | Field | Proposed default | Effect |
 | --- | --- | --- |
-| `requireFacePassword` | `true` for company domains | Company records require face + master password (or face + passkey if option B is approved) |
-| `allowFaceOnly` | `false` | Rejects face-only records with `POLICY_FACE_ONLY_NOT_ALLOWED` |
+| `requireFacePassword` | `true` for company domains | Company records require face + master password for daily use |
+| `allowFaceOnly` | `false` for company records | Rejects company records marked face-only with `POLICY_FACE_ONLY_NOT_ALLOWED` |
 | `autoLockMinutes` | `15` (1 to 60) | The extension wipes `VK` and `TK` from memory after that idle time and when the browser closes |
 | `lockOnSystemIdle` | `true` | Locks when the system goes idle or the screen locks |
 | `allowPersonalExport` | `false` | Blocks export of company records with `POLICY_EXPORT_NOT_ALLOWED` |
@@ -193,15 +193,16 @@ The extension applies the policy at unlock and the backend re-checks it on every
 | Use | Algorithm and parameters |
 | --- | --- |
 | Records, headers and keyring | AES-256-GCM, random 96-bit IV, 128-bit tag (WebCrypto) |
-| Master password derivation | Argon2id, `m = 64 MiB`, `t = 3`, `p = 1`, random 16-byte salt, 32-byte output. Parameters are stored in the keyring so they can be raised over time |
+| Master password check (second factor) | Argon2id, `m = 64 MiB`, `t = 3`, `p = 1`, random 16-byte salt, 32-byte output. Parameters are stored in the keyring so they can be raised over time |
 | Fallback for constrained devices | PBKDF2-HMAC-SHA256, 600,000 iterations (only when Argon2id is unavailable; flagged in the keyring) |
 | Factor combination and subkeys | HKDF-SHA256 with per-use `info` labels |
 | Indexes | HMAC-SHA256 |
 | Team keys | HPKE (RFC 9180): X25519, HKDF-SHA256, AES-256-GCM |
+| Face key | 32-byte `F` sealed in a ZelfProof; `KF = HKDF-SHA256(F)` wraps `VK` |
 | Face and `F` transport | OpenPGP (curve25519) to ephemeral keys |
 | Randomness | `crypto.getRandomValues` (system CSPRNG) |
 
-The face factor is verified by **Zelf's self-hosted engine**. Its internals are proprietary and not described here. For this proposal only its contract matters: it stores `F` inside a ZelfProof and releases it after a successful live face match.
+The face factor is verified by **Zelf's self-hosted engine**. Its internals are proprietary and not described here. For this proposal only its contract matters: it seals `F` inside a ZelfProof and releases it only after a successful live face check (liveness + match).
 
 Backup: ciphertext and keyrings pinned to IPFS and replicated to Walrus, plus encrypted daily backups of the backend database. Since everything is encrypted on the device, backups expose no content if leaked. Quarterly restore tests are documented as evidence.
 
@@ -240,24 +241,21 @@ Phase 6 can run in parallel, but is better after phase 1 so imported data is zer
 - **Malicious server update:** cannot decrypt stored data, but could try to serve fake public keys. Mitigation: team keys signed by Zelf ID and an engine key pinned in the extension.
 - **Share link landing page:** served by the Zelf website and must be treated with the same care as the extension.
 - **Compromised device:** malware, clipboard and autofill on fake pages are out of scope for any password manager.
-- **Face engine:** sees the face image and `F` during unlock. For company records the master password (or passkey) is still required.
-- **Offline guessing:** weak master passwords against a leaked keyring copy. Mitigation: Argon2id and `minMasterPasswordScore`.
+- **Face engine and liveness:** recovery rests on them. The engine sees the face image and handles `F` during unlock. Mitigation: phase 7 (encrypted face to the engine), attempt and replay controls, and the master password as a daily second factor on company records.
 - **Residual metadata:** type, size, dates and record count.
 
 ## New error codes
 
-`ZK_PLAINTEXT_REJECTED`, `ZK_LEGACY_WRITE_DISABLED`, `KEYRING_NOT_FOUND`, `KEYRING_ALREADY_EXISTS`, `KEYRING_VERSION_CONFLICT`, `UNLOCK_FACE_REQUIRED`, `POLICY_FACE_PASSWORD_REQUIRED`, `POLICY_FACE_ONLY_NOT_ALLOWED`, `POLICY_EXPORT_NOT_ALLOWED`, `TEAM_NOT_FOUND`, `TEAM_MEMBER_NOT_FOUND`, `TEAM_ROLE_FORBIDDEN`, `TEAM_KEY_ROTATION_REQUIRED`, `AUDIT_CHAIN_BROKEN`, `IMPORT_FORMAT_UNSUPPORTED`, `IMPORT_FILE_TOO_LARGE`.
+`ZK_PLAINTEXT_REJECTED`, `ZK_LEGACY_WRITE_DISABLED`, `KEYRING_NOT_FOUND`, `KEYRING_ALREADY_EXISTS`, `KEYRING_VERSION_CONFLICT`, `UNLOCK_FACE_REQUIRED`, `MASTER_PASSWORD_REQUIRED`, `MASTER_PASSWORD_MISMATCH`, `POLICY_FACE_PASSWORD_REQUIRED`, `POLICY_FACE_ONLY_NOT_ALLOWED`, `POLICY_EXPORT_NOT_ALLOWED`, `TEAM_NOT_FOUND`, `TEAM_MEMBER_NOT_FOUND`, `TEAM_ROLE_FORBIDDEN`, `TEAM_KEY_ROTATION_REQUIRED`, `AUDIT_CHAIN_BROKEN`, `IMPORT_FORMAT_UNSUPPORTED`, `IMPORT_FILE_TOO_LARGE`.
 
 ## Open decisions
 
-1. Face-only records: option A (banned for companies), B (face + passkey) or C (server-assisted, not zero knowledge).
+1. Whether the master password is only a second access factor (proposed, consistent with face recovery) or also an extra encryption layer on face + password records (those records could then no longer be recovered with the face alone).
 2. Argon2id parameters and whether PBKDF2 is allowed as a fallback.
-3. Personal recovery code: required or optional, and how it is presented.
-4. Organization recovery key: who holds it and how (owners, split into shares).
-5. Metadata encryption scope and whether `ownerIndex` uses a server key.
-6. Migration: on reveal only, opt-in bulk or forced with a deadline, and when legacy writes close.
-7. Audit retention (13 months by default) and whether to anchor on a public chain besides IPFS.
-8. Policy defaults (`autoLockMinutes`, export, external links).
-9. Whether to add the `viewer` role.
-10. Whether to ask the engine team for encrypted face input (phase 7) and its priority.
-11. How Zelf Keys for teams is priced against current free-plan limits.
+3. Metadata encryption scope and whether `ownerIndex` uses a server key.
+4. Migration: on reveal only, opt-in bulk or forced with a deadline, and when legacy writes close.
+5. Audit retention (13 months by default) and whether to anchor on a public chain besides IPFS.
+6. Policy defaults (`requireFacePassword`, `autoLockMinutes`, export, external links).
+7. Whether to add the `viewer` role.
+8. Priority of encrypted face input in the engine (phase 7).
+9. How Zelf Keys for teams is priced against current free-plan limits.
